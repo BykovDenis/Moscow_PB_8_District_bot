@@ -8,6 +8,7 @@ import { collectMessage } from "./digest";
 export interface Env {
   DB: D1Database;
   AI: Ai;
+  DIGEST_RESUME_DAY?: string;
   BOT_TOKEN: string;
   WEBHOOK_SECRET: string;
   MAIN_CHAT_ID: string;
