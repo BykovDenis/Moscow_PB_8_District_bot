@@ -31,16 +31,17 @@ const prompt = `Ты редактор ежедневной сводки для �
 Сгруппируй обсуждения по темам, включая самостоятельные объявления. Для каждой темы верни id
 первого сообщения темы, короткий русский title с одним подходящим эмодзи и summary в 1–2 предложениях.
 Учитывай ответы и итог, отделяй советы от фактов. Не придумывай содержание вложений, адреса, имена или исход.
-Пиши обычным текстом без ссылок и разметки. До 8 основных тем, до 250 знаков на каждую.`;
+Пиши обычным текстом без ссылок и разметки. Верни от 1 до 8 тем, до 250 знаков на каждую.
+Даже короткий вопрос или одиночная реплика могут быть темой. Если деталей мало, опиши только то, что явно сказано.`;
 
 async function summarize(env: Env, data: string, validIds: Set<number>): Promise<Topic[]> {
   const result = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
     messages: [{ role: "system", content: prompt }, { role: "user", content: data }],
     temperature: 0.1, max_tokens: 2200,
     response_format: { type: "json_schema", json_schema: {
-      type: "object", required: ["topics"], properties: { topics: { type: "array", items: {
+      type: "object", required: ["topics"], properties: { topics: { type: "array", minItems: 1, maxItems: 8, items: {
         type: "object", required: ["id", "title", "summary"], properties: {
-          id: { type: "integer" }, title: { type: "string" }, summary: { type: "string" },
+          id: { type: "integer", enum: [...validIds] }, title: { type: "string", minLength: 1 }, summary: { type: "string", minLength: 1 },
         },
       } } },
     } },
@@ -150,6 +151,8 @@ export async function publishDigest(env: Env, day: string) {
 
 export async function runDigests(env: Env, scheduledTime: number, daily: boolean) {
   const yesterday = moscowDate(scheduledTime - DAY);
+  const resumeDay = env.DIGEST_RESUME_DAY ?? "";
+  if (yesterday < resumeDay) return;
   if (daily) return publishDigest(env, yesterday);
   // Часовая задача только восстанавливает пропущенные выпуски и временные сбои.
   // В 11:00 выпуск забирает дневной триггер, повтор разрешён со следующего часа.
@@ -157,7 +160,7 @@ export async function runDigests(env: Env, scheduledTime: number, daily: boolean
   const missed = await env.DB.prepare(
     `SELECT DISTINCT m.day FROM digest_messages m LEFT JOIN digest_runs r
      ON r.chat_id = m.chat_id AND r.day = m.day
-     WHERE m.chat_id = ? AND m.day <= ? AND (r.state IS NULL OR r.state = 'preparing') ORDER BY m.day LIMIT 1`,
-  ).bind(env.MAIN_CHAT_ID, through).first<{ day: string }>();
+     WHERE m.chat_id = ? AND m.day BETWEEN ? AND ? AND (r.state IS NULL OR r.state = 'preparing') ORDER BY m.day LIMIT 1`,
+  ).bind(env.MAIN_CHAT_ID, resumeDay, through).first<{ day: string }>();
   if (missed) await publishDigest(env, missed.day);
 }
